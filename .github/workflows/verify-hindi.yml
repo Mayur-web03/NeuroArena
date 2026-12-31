@@ -1,0 +1,134 @@
+name: Verify Hindi screens
+on:
+  push:
+    branches: [staging-37-hindi]
+permissions:
+  contents: write
+jobs:
+  screens:
+    if: github.repository == 'Mayur-web03/NeuroArena'
+    runs-on: ubuntu-latest
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Prepare clean implementation branch
+        run: |
+          sed 's/\r$//' NeuroArena-37.diff > /tmp/37.diff
+          git switch -c feat/37-hindi origin/main
+          git config user.name Mayur-web03
+          git config user.email Mayur-web03@users.noreply.github.com
+          git -c core.whitespace=cr-at-eol apply --ignore-space-change --index /tmp/37.diff
+          git diff --cached --stat
+          git diff --cached --check
+          git commit -m 'feat: add on-demand Hindi to the title screen, Settings and Hub'
+      - name: Publish feature branch only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh auth setup-git
+          git push origin HEAD:refs/heads/feat/37-hindi
+      - name: Install on GitHub runner
+        run: |
+          npm install -g pnpm@12.16.1
+          pnpm install --frozen-lockfile
+          npm install --prefix /tmp/check playwright-core
+          sudo apt-get update -qq
+          sudo apt-get install -y fonts-noto-core
+          google-chrome --version
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+      - name: Prepare browser checks
+        run: |
+          mkdir /tmp/shots
+          cat > /tmp/check/check.mjs <<'JS'
+          import { chromium } from 'playwright-core';
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const id = process.argv[2], after = id === 'after';
+          const browser = await chromium.launch({channel:'chrome', args:['--enable-unsafe-swiftshader','--use-angle=swiftshader']});
+          const page = await browser.newPage({viewport:{width:1440,height:1000}, reducedMotion:'reduce'});
+          const urls = new Set();
+          page.on('request',r=>{if(r.url().startsWith('http://127.0.0.1:4177/'))urls.add(new URL(r.url()).pathname)});
+          page.on('pageerror',error=>console.log(error.message));
+          const shot = async name => {await page.waitForTimeout(850);await page.screenshot({path:'/tmp/shots/'+id+'-'+name+'.png'})};
+          try {
+            await page.goto('http://127.0.0.1:4177/');
+            await page.waitForSelector('.na-title summary');
+            await page.waitForTimeout(3500);
+            const files = [...urls].map(u=>'apps/game/dist'+(u==='/'?'/index.html':u));
+            const totals = ['.gz','.br'].map(ext=>files.reduce((sum,file)=>sum+fs.statSync(fs.existsSync(file+ext)?file+ext:file).size,0));
+            console.log(id,files,totals);
+            fs.writeFileSync('/tmp/shots/'+id+'.json',JSON.stringify({files,totals},null,2));
+            const settings=page.locator('.na-title summary').first();
+            if(after){
+              assert(![...urls].some(u=>u.includes('/hi-')));
+              await settings.click();
+              for(const lang of ['hi','en','hi']){
+                await page.click('[data-id='+lang+']');
+                await page.waitForSelector('.na-title[lang='+lang+']');
+              }
+              assert([...urls].some(u=>u.includes('/hi-')));
+              await page.reload();
+              await page.waitForSelector('.na-title[lang=hi]');
+            }
+            await shot('title');
+            await settings.click();
+            await shot('settings');
+            await settings.click();
+            await page.click('.na-title-actions .enter');
+            await page.waitForSelector('.na-lumen',{timeout:120000});
+            await page.waitForSelector('.na-loading',{state:'hidden',timeout:120000});
+            await page.waitForTimeout(1400);
+            await page.keyboard.press('Tab');
+            await page.waitForSelector('.na-navigation-entry');
+            await shot('hub');
+            await page.locator('.na-navigation-footer button').first().click();
+            await page.waitForSelector('[data-setting=quality]');
+            await shot('world');
+            if(after){
+              for(const [lang,label] of [['en','Restart the guide'],['hi','मार्गदर्शन फिर से शुरू करें']]){
+                await page.locator('.na-navigation [data-id='+lang+']').click();
+                await page.locator('.na-navigation').getByText(label,{exact:true}).waitFor();
+              }
+            }
+          } finally {await browser.close()}
+          JS
+          cat > /tmp/check/run.sh <<'SH'
+          set -e
+          node node_modules/vite/bin/vite.js preview apps/game --host 127.0.0.1 --port 4177 --strictPort &
+          pid=$!
+          trap 'kill $pid || true' EXIT
+          sleep 4
+          node /tmp/check/check.mjs "$1"
+          SH
+      - name: Hindi build
+        id: hindi
+        continue-on-error: true
+        run: bash /tmp/check/run.sh after
+      - name: Unmodified build
+        run: |
+          git switch --detach origin/main
+          pnpm --filter @na/game build
+      - name: English baseline
+        id: baseline
+        continue-on-error: true
+        run: bash /tmp/check/run.sh before
+      - name: Publish screenshots separately
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git switch --orphan evidence-37
+          cp /tmp/shots/* .
+          git add -- before-*.png after-*.png before.json after.json
+          git commit -m 'Capture English baseline and Hindi screens for issue 37'
+          git push origin HEAD:refs/heads/evidence-37
+          node -e "const delta=require('./after.json').totals.map((n,i)=>n-require('./before.json').totals[i]);console.log('Gzip and Brotli deltas',delta);require('assert')(delta.every(n=>n<10000))"
+          test '${{ steps.hindi.outcome }}' = success
+          test '${{ steps.baseline.outcome }}' = success
