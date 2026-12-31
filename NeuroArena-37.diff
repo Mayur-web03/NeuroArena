@@ -1,0 +1,862 @@
+diff --git a/apps/game/src/gameWorldBootstrap.ts b/apps/game/src/gameWorldBootstrap.ts
+index 5d299db..5700f14 100644
+--- a/apps/game/src/gameWorldBootstrap.ts
++++ b/apps/game/src/gameWorldBootstrap.ts
+@@ -80,6 +80,7 @@ import { GameFeel } from './gameFeel.js';
+ import { ExamBits, Haunting, UNSEEN_PLAYS, examine, hauntingsFrom } from './ghosts.js';
+ import { ShardHUD } from './shardHUD.js';
+ import { Navigation, type NavigationTarget, type Surface } from './interface/Navigation.js';
++import type { MessageKey } from './interface/en.js';
+ import { getInterfaceSettings, subscribeInterfaceSettings } from './interface/settings.js';
+ import { setPanelOrigin } from '@na/ui/components/ModalFrame.js';
+ import { Skeleton } from '@na/ui/design/feedback.js';
+@@ -831,11 +832,11 @@ export class NeuroArenaGame {
+   private renderNavigation(): void {
+     const surface = this.navigation;
+     if (!surface || !this.navigationRoot) return;
+-    const locked: Partial<Record<Tool, string>> = {};
+-    if (!ONLINE_URL) locked.rankings = 'Online service is unavailable in this build.';
+-    if (!this.ownModels.length) locked.xray = 'Train your own model first.';
+-    else if (!this.gate.isNear(this.player.position, 9)) locked.xray = 'Available at the Sentence Door.';
+-    if (this.activeNearbyTerminal?.type !== 'reactor') locked.reactor = 'Available at the Attention Reactor.';
++    const locked: Partial<Record<Tool, MessageKey>> = {};
++    if (!ONLINE_URL) locked.rankings = 'offline';
++    if (!this.ownModels.length) locked.xray = 'trainFirst';
++    else if (!this.gate.isNear(this.player.position, 9)) locked.xray = 'door';
++    if (this.activeNearbyTerminal?.type !== 'reactor') locked.reactor = 'atReactor';
+     this.navigationRoot.render(React.createElement(Navigation, {
+       key: surface,
+       surface,
+@@ -843,7 +844,7 @@ export class NeuroArenaGame {
+       locked,
+       onClose: () => this.backFromNavigation(),
+       onPick: target => this.pickNavigation(target),
+-      worldSettings: surface === 'settings' ? React.createElement(WorldPreferences, this.lumenProps()) : undefined
++      worldSettings: surface === 'settings' ? translate => React.createElement(WorldPreferences, { ...this.lumenProps(), translate }) : undefined
+     }));
+   }
+ 
+diff --git a/apps/game/src/interface/Navigation.tsx b/apps/game/src/interface/Navigation.tsx
+index 00dcc63..a600c00 100644
+--- a/apps/game/src/interface/Navigation.tsx
++++ b/apps/game/src/interface/Navigation.tsx
+@@ -6,7 +6,8 @@ import { CloseButton, ModalFrame, setPanelOrigin } from '@na/ui/components/Modal
+ import { Segments } from '@na/ui/components/Segments.js';
+ import { EmptyState } from '@na/ui/design/feedback.js';
+ import { JournalIcon } from '@na/ui/icons/index.js';
+-import { InterfacePreferences, interfaceCommands } from './settings.js';
++import { en, type MessageKey } from './en.js';
++import { InterfacePreferences, interfaceCommands, useMessages } from './settings.js';
+ import { groupIcons, keyForTool, toolGroups, toolIds, tools, utilityTools, type Tool, type ToolGroup, type UtilityTool } from './tools.js';
+ 
+ export type Surface = 'hub' | 'radial' | 'commands' | 'settings';
+@@ -19,15 +20,16 @@ type Entry = {
+   icon: typeof JournalIcon;
+   key?: string;
+   locked?: string;
++  lockedLabel?: string;
+ };
+ 
++const worldKeys = new Map(Object.entries(en).map(([key, text]) => [text, key as MessageKey]));
+ const utilities = Object.entries(utilityTools).map(([id, tool]): Entry => ({ id: id as UtilityTool, ...tool }));
+ const commands: Entry[] = [
+   ...utilities,
+   ...interfaceCommands.map(([id, label]): Entry => ({ id: `setting:${id}`, label, detail: 'Settings', icon: utilityTools.settings.icon })),
+   ...Object.values(CODEX_ENTRIES).map(({ id, title, category }): Entry => ({ id: `codex:${id}`, label: title, detail: category, icon: JournalIcon }))
+ ];
+-const groupOptions = toolGroups.map(group => [group, group] as const);
+ let rememberedGroup: ToolGroup = 'Data';
+ 
+ function EntryButton({ item, onPick }: { item: Entry; onPick: (id: NavigationTarget) => void }) {
+@@ -41,31 +43,33 @@ function EntryButton({ item, onPick }: { item: Entry; onPick: (id: NavigationTar
+     }}>
+     <Icon aria-hidden="true" size={19} />
+     <span><b>{item.label}</b><small>{item.locked ?? item.detail}</small></span>
+-    {item.locked ? <span className="na-nav-locked">Locked</span> : item.key && <KeyHint>{item.key}</KeyHint>}
++    {item.locked ? <span className="na-nav-locked">{item.lockedLabel}</span> : item.key && <KeyHint>{item.key}</KeyHint>}
+   </button>;
+ }
+ 
+ function Hub({ radial, items, onPick }: { radial: boolean; items: Entry[]; onPick: (id: NavigationTarget) => void }) {
++  const { t } = useMessages();
++  const groupOptions = toolGroups.map(group => [group, t(group)] as const);
+   const [group, setGroup] = useState(rememberedGroup);
+   const choose = (choice: ToolGroup) => { rememberedGroup = choice; setGroup(choice); };
+   const visible = items.filter(item => tools[item.id as Tool].group === group);
+   return <>
+-    {radial ? <div className="na-hub-wheel" role="group" aria-label="Tool categories">
++    {radial ? <div className="na-hub-wheel" role="group" aria-label={t('categories')}>
+       {toolGroups.map((category, index) => {
+         const Icon = groupIcons[category];
+         return <button key={category} type="button" aria-pressed={group === category} autoFocus={group === category} style={{ '--turn': `${index * 360 / toolGroups.length}deg` } as React.CSSProperties}
+-          onClick={() => choose(category)} onFocus={() => choose(category)}><Icon aria-hidden="true" size={24} />{category}</button>;
++          onClick={() => choose(category)} onFocus={() => choose(category)}><Icon aria-hidden="true" size={24} />{t(category)}</button>;
+       })}
+-      <p aria-live="polite"><b>{group}</b>{visible.length} tools</p>
+-    </div> : <Segments label="Tool categories" options={groupOptions} value={group} onPick={choose} />}
++      <p aria-live="polite"><b>{t(group)}</b>{visible.length} {t('tools')}</p>
++    </div> : <Segments label={t('categories')} options={groupOptions} value={group} onPick={choose} />}
+     <div className="na-navigation-list na-navigation-list--hub" key={group}>
+       {visible.map(item => <EntryButton key={item.id} item={item} onPick={onPick} />)}
+     </div>
+     <footer className="na-navigation-footer">
+-      <Button size="sm" variant="ghost" onClick={() => onPick('settings')}>Settings</Button>
+-      <Button size="sm" variant="ghost" onClick={() => onPick('controls')}>Controls</Button>
+-      <Button size="sm" variant="ghost" onClick={() => onPick('lens')}>Lens <KeyHint>Q</KeyHint></Button>
+-      <Button size="sm" variant="ghost" onClick={() => onPick('sweep')}>Sweep <KeyHint>F</KeyHint></Button>
++      <Button size="sm" variant="ghost" onClick={() => onPick('settings')}>{t('settings')}</Button>
++      <Button size="sm" variant="ghost" onClick={() => onPick('controls')}>{t('controls')}</Button>
++      <Button size="sm" variant="ghost" onClick={() => onPick('lens')}>{t('lens')} <KeyHint>Q</KeyHint></Button>
++      <Button size="sm" variant="ghost" onClick={() => onPick('sweep')}>{t('sweep')} <KeyHint>F</KeyHint></Button>
+     </footer>
+   </>;
+ }
+@@ -106,14 +110,22 @@ function Commands({ items, onPick }: { items: Entry[]; onPick: (id: NavigationTa
+ 
+ export function Navigation({ surface, locked, onPick, onClose, setting, worldSettings }: {
+   surface: Surface;
+-  locked: Partial<Record<Tool, string>>;
++  locked: Partial<Record<Tool, MessageKey>>;
+   onPick: (id: NavigationTarget) => void;
+   onClose: () => void;
+   setting?: string;
+-  worldSettings?: React.ReactNode;
++  worldSettings?: (translate: (text: string) => string) => React.ReactNode;
+ }) {
+-  const title = surface === 'commands' ? 'Command palette' : surface === 'settings' ? 'Settings' : 'Hub';
+-  const items: Entry[] = toolIds.map(id => ({ id, ...tools[id], key: keyForTool(id), locked: locked[id] }));
++  const { t, language } = useMessages();
++  const title = surface === 'commands' ? 'Command palette' : surface === 'settings' ? t('settings') : t('hub');
++  const items: Entry[] = toolIds.map(id => {
++    const reason = locked[id];
++    return {
++      id, ...tools[id], key: keyForTool(id),
++      label: t(`tool${id}`), detail: t(`detail${id}`),
++      locked: reason && t(reason), lockedLabel: t('locked')
++    };
++  });
+   const settingsBody = useRef<HTMLDivElement>(null);
+   useEffect(() => {
+     if (surface !== 'settings' || !setting) return;
+@@ -121,11 +133,14 @@ export function Navigation({ surface, locked, onPick, onClose, setting, worldSet
+     if (item) (item.matches('input,button') ? item : item.querySelector<HTMLElement>('input,button'))?.focus();
+   }, [setting, surface]);
+   return <ModalFrame panel="navigation" label={title} onClose={onClose}>
+-    <header className="na-panel-head"><h2>{title}</h2><span className="na-push" /><CloseButton onClick={onClose} /></header>
+-    {surface === 'settings' ? <div className="na-window-body" ref={settingsBody}>
++    <header lang={language} className="na-panel-head"><h2>{title}</h2><span className="na-push" /><CloseButton label={t('close')} onClick={onClose} /></header>
++    {surface === 'settings' ? <div lang={language} className="na-window-body" ref={settingsBody}>
+       <InterfacePreferences focus={setting} />
+-      {worldSettings}
++      {worldSettings?.(text => {
++        const key = worldKeys.get(text);
++        return key ? t(key) : text;
++      })}
+     </div> : surface === 'commands' ? <Commands items={[...items, ...commands]} onPick={onPick} />
+-      : <div className="na-window-body"><Hub radial={surface === 'radial'} items={items} onPick={onPick} /></div>}
++      : <div lang={language} className="na-window-body"><Hub radial={surface === 'radial'} items={items} onPick={onPick} /></div>}
+   </ModalFrame>;
+ }
+diff --git a/apps/game/src/interface/en.ts b/apps/game/src/interface/en.ts
+new file mode 100644
+index 0000000..f21cfea
+--- /dev/null
++++ b/apps/game/src/interface/en.ts
+@@ -0,0 +1,150 @@
++export const en = {
++  language: 'Language',
++  size: 'Text and interface size',
++  small: 'Small',
++  medium: 'Medium',
++  large: 'Large',
++  contrast: 'High contrast',
++  patterns: 'Colour-blind indicators',
++  reducedMotion: 'Reduce motion',
++  captions: 'Captions for sounds',
++  uiMuted: 'Mute interface sounds',
++  uiVolume: 'Interface sound volume',
++  settings: 'Settings',
++  hub: 'Hub',
++  controls: 'Controls',
++  lens: 'Lens',
++  sweep: 'Sweep',
++  categories: 'Tool categories',
++  tools: 'tools',
++  locked: 'Locked',
++  close: 'Close',
++  Data: 'Data',
++  Build: 'Build',
++  Run: 'Run',
++  Learn: 'Learn',
++  Social: 'Social',
++  offline: 'Online service is unavailable in this build.',
++  trainFirst: 'Train your own model first.',
++  door: 'Available at the Sentence Door.',
++  atReactor: 'Available at the Attention Reactor.',
++  challenge: 'Challenge',
++  challengesYou: '{name} challenges you',
++  challengeInfo: 'Guess the hidden word in eight lines from plays. {name} got {score} of {rounds}. It takes about two minutes.',
++  accept: 'Accept the challenge',
++  lead: 'Explore a world made of words. Collect pages, train your own language model, then hear what it learned.',
++  continueGame: 'Continue',
++  enter: 'Enter the world',
++  lab: 'Lab',
++  compatibility: 'This browser has no WebGPU, so training will use the processor with a smaller model. Everything else works the same. For the full version, open the game in a recent Chrome or Edge.',
++  onlinePrivacy: 'Free, no account needed. Your pages and models stay in this browser unless you choose to save online.',
++  privacy: 'Free, no account. Your pages and models stay in this browser and are never uploaded.',
++  save: 'Your save',
++  download: 'Download save file',
++  load: 'Load save file',
++  protect: 'Protect from browser clean-up',
++  deleteAll: 'Delete everything',
++  contents: 'The file contains your pages, models and progress.',
++  usingSpace: 'Using {space}.',
++  credits: 'Credits',
++  creditsInfo: 'NeuroArena is open source. Character models by Quaternius. Works by Shakespeare and Jane Austen appear in the world.',
++  online: 'Online save and rankings',
++  details: 'Technical details',
++  graphics: 'Graphics and training:',
++  hardware: 'WebGPU on {vendor} hardware',
++  webgl: 'WebGL 2 and WebAssembly',
++  threads: 'Multi-threaded CPU training:',
++  available: 'available',
++  noThreads: 'not available (the server does not send COOP and COEP headers)',
++  saving: 'Saving:',
++  noSave: 'not available in this window',
++  noCheckpoints: ', without training checkpoints',
++  report: 'Full hardware report',
++  feedback: 'Write a playtest report',
++  confirm: 'Delete everything?',
++  warning: 'This removes your pages, your trained models and your progress from this browser. It cannot be undone.',
++  signOut: 'You will also be signed out: without your recovery code you cannot reach your online save again.',
++  reset: 'Type RESET to confirm',
++  keep: 'Keep my save',
++  protected: 'Protected. The browser will not clear your save on its own.',
++  denied: 'The browser declined. Download a save file now and then to be safe.',
++  preparing: 'Preparing your save file…',
++  downloaded: 'Save file downloaded.',
++  partial: 'Save file downloaded, but it is missing {items}, which could not be read.',
++  exportError: 'The save file could not be created: {error}',
++  loading: 'Loading your save…',
++  loaded: 'Save loaded. Press the button above to continue.',
++  importError: 'This save could not be loaded: {error}',
++  deleted: 'Everything was deleted.',
++  quality: 'Quality',
++  trainOn: 'Train on',
++  auto: 'Auto',
++  veryLow: 'Very low',
++  low: 'Low',
++  high: 'High',
++  cpuTime: 'Training on the CPU uses a smaller model and takes about {minutes} min per run.',
++  art: 'Art style',
++  suit: 'Suit',
++  diagnostics: 'Show frame rate and engine diagnostics',
++  restart: 'Restart the guide',
++  exportLog: 'Export session log',
++  toolvault: 'Vault',
++  detailvault: 'Review and sort the pages you collected.',
++  toolrefinery: 'Refinery',
++  detailrefinery: 'Clean raw text from the mines.',
++  toolmap: 'Map',
++  detailmap: 'Find regions, stations and your current goal.',
++  toolworkbench: 'Workbench',
++  detailworkbench: 'Build and train a language model.',
++  toolforge: 'Forge',
++  detailforge: 'Build a tokenizer from mined text.',
++  toollab: 'Lab',
++  detaillab: 'Try hands-on machine learning stations.',
++  tooloracle: 'Oracle',
++  detailoracle: 'Try a prompt with a model.',
++  toolloom: 'Loom',
++  detailloom: 'Compare next-token predictions from counting.',
++  toolobservatory: 'Observatory',
++  detailobservatory: 'Inspect the model’s attention and embeddings.',
++  toolcodex: 'Codex',
++  detailcodex: 'Read the field guide and try its examples.',
++  toolreactor: 'Reactor',
++  detailreactor: 'Practise wiring attention in the world.',
++  toolxray: 'Goggles',
++  detailxray: 'See how your model reads the Sentence Door.',
++  toolchallenges: 'Challenges',
++  detailchallenges: 'Play and challenge a friend at next-token guessing.',
++  toolrankings: 'Rankings',
++  detailrankings: 'Compare earned model scores online.',
++  toolshare: 'Share',
++  detailshare: 'Send a friend a model or a challenge.',
++  styleblueprint: 'Neon Blueprint',
++  hintblueprint: 'Glowing lines and flat shapes on dark slate',
++  stylediorama: 'Diorama',
++  hintdiorama: 'Soft light on painted models. The original look.',
++  stylestorybook: 'Watercolour',
++  hintstorybook: 'Washes of paint on rough paper',
++  stylecomic: 'Comic',
++  hintcomic: 'Ink outlines, flat colour and print dots',
++  stylesketch: 'Sketchbook',
++  hintsketch: 'Pencil outlines and hatching',
++  stylepixel: 'Pixel',
++  hintpixel: 'Chunky retro pixels. The fastest style on weak computers.',
++  stylesynapse: 'Synapse',
++  hintsynapse: 'Glowing outlines in the dark, like a network thinking',
++  stylescholar_teal: 'Scholar Blue',
++  hintscholar_teal: 'Yours from the start',
++  styleridge_amber: 'Ridge Amber',
++  hintridge_amber: 'Finish your first sweep',
++  stylehollow_violet: 'Hollow Violet',
++  hinthollow_violet: 'Look inside a model in the Observatory',
++  stylefen_sage: 'Fen Sage',
++  hintfen_sage: 'Train a model that beats counting',
++  styleshore_coral: 'Shore Coral',
++  hintshore_coral: 'Expose the leaked pages',
++  styleverdict_gold: 'Verdict Gold',
++  hintverdict_gold: 'Request a sealed Verdict'
++};
++
++export type Messages = typeof en;
++export type MessageKey = keyof Messages;
+diff --git a/apps/game/src/interface/hi.ts b/apps/game/src/interface/hi.ts
+new file mode 100644
+index 0000000..53614b0
+--- /dev/null
++++ b/apps/game/src/interface/hi.ts
+@@ -0,0 +1,149 @@
++import type { Messages } from './en.js';
++
++export default {
++  language: 'भाषा',
++  size: 'टेक्स्ट और इंटरफ़ेस का आकार',
++  small: 'छोटा',
++  medium: 'मध्यम',
++  large: 'बड़ा',
++  contrast: 'ज़्यादा कंट्रास्ट',
++  patterns: 'रंगों को पहचानने में मदद के लिए संकेत',
++  reducedMotion: 'हलचल कम करें',
++  captions: 'आवाज़ों का विवरण दिखाएँ',
++  uiMuted: 'इंटरफ़ेस की आवाज़ें बंद करें',
++  uiVolume: 'इंटरफ़ेस की आवाज़ का स्तर',
++  settings: 'सेटिंग्स',
++  hub: 'केंद्र',
++  controls: 'नियंत्रण',
++  lens: 'लेंस',
++  sweep: 'समेटें',
++  categories: 'औज़ारों की श्रेणियाँ',
++  tools: 'औज़ार',
++  locked: 'बंद',
++  close: 'बंद करें',
++  Data: 'डेटा',
++  Build: 'बनाएँ',
++  Run: 'चलाएँ',
++  Learn: 'सीखें',
++  Social: 'समुदाय',
++  offline: 'इस संस्करण में ऑनलाइन सेवा उपलब्ध नहीं है।',
++  trainFirst: 'पहले अपना मॉडल प्रशिक्षित करें।',
++  door: 'वाक्य द्वार पर उपलब्ध है।',
++  atReactor: 'अटेंशन रिएक्टर पर उपलब्ध है।',
++  challenge: 'चुनौती',
++  challengesYou: '{name} ने आपको चुनौती दी है',
++  challengeInfo: 'नाटकों की आठ पंक्तियों में छिपे शब्दों का अनुमान लगाएँ। {name} ने {rounds} में से {score} सही बताए। इसमें करीब दो मिनट लगते हैं।',
++  accept: 'चुनौती स्वीकार करें',
++  lead: 'शब्दों की दुनिया में घूमें। पन्ने इकट्ठा करें, अपना भाषा मॉडल प्रशिक्षित करें और फिर सुनें कि उसने क्या सीखा।',
++  continueGame: 'जारी रखें',
++  enter: 'दुनिया में जाएँ',
++  lab: 'प्रयोगशाला',
++  compatibility: 'इस ब्राउज़र में WebGPU नहीं है। इसलिए प्रोसेसर पर एक छोटा मॉडल प्रशिक्षित होगा। बाकी सब पहले जैसा काम करेगा। सभी सुविधाओं के लिए Chrome या Edge के नए संस्करण में खेल खोलें।',
++  onlinePrivacy: 'खेल मुफ़्त है। खाते की ज़रूरत नहीं है। जब तक आप ऑनलाइन सेव नहीं करते, आपके पन्ने और मॉडल इस ब्राउज़र में ही रहते हैं।',
++  privacy: 'खेल मुफ़्त है और खाते की ज़रूरत नहीं है। आपके पन्ने और मॉडल इसी ब्राउज़र में रहते हैं और कभी अपलोड नहीं होते।',
++  save: 'आपका सेव किया हुआ खेल',
++  download: 'सेव फ़ाइल डाउनलोड करें',
++  load: 'सेव फ़ाइल खोलें',
++  protect: 'ब्राउज़र को डेटा मिटाने से रोकें',
++  deleteAll: 'सब कुछ मिटाएँ',
++  contents: 'फ़ाइल में आपके पन्ने, मॉडल और प्रगति हैं।',
++  usingSpace: '{space} जगह इस्तेमाल हुई है।',
++  credits: 'श्रेय',
++  creditsInfo: 'NeuroArena ओपन सोर्स है। पात्रों के मॉडल Quaternius ने बनाए हैं। इस दुनिया में शेक्सपियर और जेन ऑस्टिन की रचनाएँ शामिल हैं।',
++  online: 'ऑनलाइन सेव और रैंकिंग',
++  details: 'तकनीकी जानकारी',
++  graphics: 'ग्राफ़िक्स और प्रशिक्षण:',
++  hardware: '{vendor} के हार्डवेयर पर WebGPU',
++  webgl: 'WebGL 2 और WebAssembly',
++  threads: 'कई थ्रेड पर CPU प्रशिक्षण:',
++  available: 'उपलब्ध',
++  noThreads: 'उपलब्ध नहीं (सर्वर COOP और COEP हेडर नहीं भेजता)',
++  saving: 'सेव करने की सुविधा:',
++  noSave: 'इस विंडो में उपलब्ध नहीं',
++  noCheckpoints: ', प्रशिक्षण के चेकपॉइंट के बिना',
++  report: 'हार्डवेयर की पूरी रिपोर्ट',
++  feedback: 'खेल के परीक्षण की रिपोर्ट लिखें',
++  confirm: 'सब कुछ मिटाएँ?',
++  warning: 'आपके पन्ने, प्रशिक्षित मॉडल और प्रगति इस ब्राउज़र से मिट जाएँगे। इन्हें वापस नहीं लाया जा सकेगा।',
++  signOut: 'आप साइन आउट भी हो जाएँगे। रिकवरी कोड के बिना आप अपना ऑनलाइन सेव दोबारा नहीं खोल पाएँगे।',
++  reset: 'पुष्टि के लिए RESET लिखें',
++  keep: 'मेरा डेटा रखें',
++  protected: 'डेटा सुरक्षित है। ब्राउज़र इसे अपने आप नहीं मिटाएगा।',
++  denied: 'ब्राउज़र ने अनुमति नहीं दी। सुरक्षा के लिए समय-समय पर सेव फ़ाइल डाउनलोड करें।',
++  preparing: 'सेव फ़ाइल तैयार हो रही है…',
++  downloaded: 'सेव फ़ाइल डाउनलोड हो गई।',
++  partial: 'सेव फ़ाइल डाउनलोड हो गई, लेकिन इनका डेटा पढ़ा नहीं जा सका और फ़ाइल में शामिल नहीं है: {items}।',
++  exportError: 'सेव फ़ाइल नहीं बन सकी: {error}',
++  loading: 'सेव फ़ाइल खुल रही है…',
++  loaded: 'सेव फ़ाइल खुल गई। जारी रखने के लिए ऊपर का बटन दबाएँ।',
++  importError: 'सेव फ़ाइल नहीं खुल सकी: {error}',
++  deleted: 'सब कुछ मिटा दिया गया।',
++  quality: 'गुणवत्ता',
++  trainOn: 'प्रशिक्षण का साधन',
++  auto: 'अपने आप',
++  veryLow: 'बहुत कम',
++  low: 'कम',
++  high: 'उच्च',
++  cpuTime: 'CPU पर छोटे मॉडल का प्रशिक्षण होता है। हर बार करीब {minutes} मिनट लगते हैं।',
++  art: 'चित्र शैली',
++  suit: 'पोशाक',
++  diagnostics: 'फ़्रेम दर और इंजन की जाँच के नतीजे दिखाएँ',
++  restart: 'मार्गदर्शन फिर से शुरू करें',
++  exportLog: 'सत्र का लॉग निर्यात करें',
++  toolvault: 'तिजोरी',
++  detailvault: 'इकट्ठा किए पन्ने देखें और क्रम में लगाएँ।',
++  toolrefinery: 'परिशोधन',
++  detailrefinery: 'खदानों से मिले कच्चे टेक्स्ट को साफ़ करें।',
++  toolmap: 'नक्शा',
++  detailmap: 'इलाके, स्टेशन और अपना मौजूदा लक्ष्य खोजें।',
++  toolworkbench: 'कार्यशाला',
++  detailworkbench: 'भाषा मॉडल बनाएँ और उसे प्रशिक्षित करें।',
++  toolforge: 'भट्ठी',
++  detailforge: 'खदान से मिले टेक्स्ट से टोकनाइज़र बनाएँ।',
++  toollab: 'प्रयोगशाला',
++  detaillab: 'मशीन लर्निंग के स्टेशनों पर खुद प्रयोग करें।',
++  tooloracle: 'भविष्यवक्ता',
++  detailoracle: 'मॉडल को प्रॉम्प्ट देकर देखें।',
++  toolloom: 'करघा',
++  detailloom: 'गिनती से मिले अगले टोकन के अनुमानों की तुलना करें।',
++  toolobservatory: 'वेधशाला',
++  detailobservatory: 'मॉडल के अटेंशन और एम्बेडिंग देखें।',
++  toolcodex: 'ज्ञानकोश',
++  detailcodex: 'मार्गदर्शिका पढ़ें और उसके उदाहरण आज़माएँ।',
++  toolreactor: 'रिएक्टर',
++  detailreactor: 'खेल में अटेंशन के कनेक्शन बनाने का अभ्यास करें।',
++  toolxray: 'चश्मा',
++  detailxray: 'देखें कि आपका मॉडल वाक्य द्वार को कैसे पढ़ता है।',
++  toolchallenges: 'चुनौतियाँ',
++  detailchallenges: 'अगले टोकन का अनुमान लगाएँ और दोस्त को चुनौती दें।',
++  toolrankings: 'रैंकिंग',
++  detailrankings: 'मॉडल के स्कोर की ऑनलाइन तुलना करें।',
++  toolshare: 'साझा करें',
++  detailshare: 'दोस्त को मॉडल या चुनौती भेजें।',
++  styleblueprint: 'नियॉन खाका',
++  hintblueprint: 'गहरी स्लेटी सतह पर चमकती रेखाएँ और सपाट आकृतियाँ',
++  stylediorama: 'लघु दृश्य',
++  hintdiorama: 'रंगे हुए मॉडलों पर हल्की रोशनी। मूल रूप।',
++  stylestorybook: 'जलरंग',
++  hintstorybook: 'खुरदरे कागज़ पर रंगों की हल्की परतें',
++  stylecomic: 'कॉमिक',
++  hintcomic: 'स्याही की रूपरेखा, सपाट रंग और छपाई के बिंदु',
++  stylesketch: 'रेखाचित्र',
++  hintsketch: 'पेंसिल से बनी रूपरेखा और तिरछी लकीरें',
++  stylepixel: 'पिक्सेल',
++  hintpixel: 'पुराने खेलों जैसे बड़े पिक्सेल। धीमे कंप्यूटरों पर सबसे तेज़ शैली।',
++  stylesynapse: 'सिनैप्स',
++  hintsynapse: 'अँधेरे में चमकती रूपरेखाएँ, जैसे कोई नेटवर्क सोच रहा हो',
++  stylescholar_teal: 'विद्वान का नीला',
++  hintscholar_teal: 'शुरू से उपलब्ध',
++  styleridge_amber: 'पहाड़ी अंबर',
++  hintridge_amber: 'पहली बार पन्ने समेटें',
++  stylehollow_violet: 'घाटी का बैंगनी',
++  hinthollow_violet: 'वेधशाला में किसी मॉडल के अंदर देखें',
++  stylefen_sage: 'दलदली हरा',
++  hintfen_sage: 'ऐसा मॉडल प्रशिक्षित करें जो गिनती से बेहतर हो',
++  styleshore_coral: 'तटीय मूँगा',
++  hintshore_coral: 'लीक हुए पन्नों का पता लगाएँ',
++  styleverdict_gold: 'फ़ैसले का सुनहरा',
++  hintverdict_gold: 'मुहरबंद फ़ैसला माँगें'
++} satisfies Messages;
+diff --git a/apps/game/src/interface/settings.tsx b/apps/game/src/interface/settings.tsx
+index 9ac58fe..4847a70 100644
+--- a/apps/game/src/interface/settings.tsx
++++ b/apps/game/src/interface/settings.tsx
+@@ -1,8 +1,11 @@
+-import { useSyncExternalStore } from 'react';
+ import { Segments } from '@na/ui/components/Segments.js';
++import { useEffect, useState, useSyncExternalStore } from 'react';
++import { en, type Messages } from './en.js';
++import { translator } from './translate.js';
+ import './interface.css';
+ 
+ export type InterfaceSettings = {
++  language: 'en' | 'hi';
+   size: 'small' | 'medium' | 'large';
+   contrast: boolean;
+   patterns: boolean;
+@@ -13,12 +16,13 @@ export type InterfaceSettings = {
+ };
+ 
+ const key = 'na_interface_v1';
+-const defaults: InterfaceSettings = { size: 'medium', contrast: false, patterns: false, reducedMotion: false, captions: false, uiMuted: false, uiVolume: 65 };
++const defaults: InterfaceSettings = { language: 'en', size: 'medium', contrast: false, patterns: false, reducedMotion: false, captions: false, uiMuted: false, uiVolume: 65 };
+ 
+ function load(): InterfaceSettings {
+   try {
+     const saved = JSON.parse(localStorage.getItem(key) ?? '{}') as Partial<InterfaceSettings>;
+     return {
++      language: saved.language === 'hi' ? 'hi' : 'en',
+       size: saved.size === 'small' || saved.size === 'large' ? saved.size : defaults.size,
+       contrast: saved.contrast === true,
+       patterns: saved.patterns === true,
+@@ -53,7 +57,24 @@ function update(patch: Partial<InterfaceSettings>): void {
+   listeners.forEach(listener => listener());
+ }
+ 
+-const SIZES = [['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']] as const;
++export function useMessages() {
++  const { language } = useSyncExternalStore(subscribeInterfaceSettings, getInterfaceSettings, () => defaults);
++  const [hindi, setHindi] = useState<Messages>();
++  const [failed, setFailed] = useState(false);
++  useEffect(() => {
++    if (language !== 'hi' || hindi) return;
++    let active = true;
++    setFailed(false);
++    import('./hi.js').then(({ default: messages }) => {
++      if (active) setHindi(messages);
++    }).catch(() => { if (active) setFailed(true); });
++    return () => { active = false; };
++  }, [language, hindi]);
++  const translated = language === 'hi' && hindi;
++  return { t: translator(translated || en), language: translated ? 'hi' : 'en', failed: language === 'hi' && failed };
++}
++
++const SIZES = ['small', 'medium', 'large'] as const;
+ const CHECKS = [
+   ['contrast', 'High contrast'],
+   ['patterns', 'Colour-blind indicators'],
+@@ -63,6 +84,7 @@ const CHECKS = [
+ ] as const;
+ 
+ export const interfaceCommands = [
++  ['language', 'Language'],
+   ['size', 'Text and interface size'],
+   ...CHECKS,
+   ['uiVolume', 'Interface sound volume'],
+@@ -75,17 +97,23 @@ export const interfaceCommands = [
+ 
+ export function InterfacePreferences({ focus }: { focus?: string }) {
+   const values = useSyncExternalStore(subscribeInterfaceSettings, getInterfaceSettings, () => defaults);
++  const { t, failed } = useMessages();
+   return <div className="na-preferences">
++    <fieldset data-setting="language">
++      <legend>{t('language')}</legend>
++      <Segments label={t('language')} value={values.language} options={[['en', 'English'], ['hi', 'हिन्दी']]} onPick={language => update({ language })} />
++      {failed && <p role="alert">Hindi could not load. Select English and try again.</p>}
++    </fieldset>
+     <fieldset data-setting="size">
+-      <legend>Text and interface size</legend>
+-      <Segments label="Text and interface size" value={values.size} options={SIZES} onPick={(size) => update({ size })} />
++      <legend>{t('size')}</legend>
++      <Segments label={t('size')} value={values.size} options={SIZES.map(id => [id, t(id)] as const)} onPick={(size) => update({ size })} />
+     </fieldset>
+-    {CHECKS.map(([id, label]) => <label key={id}>
++    {CHECKS.map(([id]) => <label key={id}>
+       <input data-setting={id} autoFocus={focus === id} type="checkbox" checked={values[id]} onChange={event => update({ [id]: event.target.checked })} />
+-      {label}
++      {t(id)}
+     </label>)}
+     <label>
+-      Interface sound volume <output>{values.uiVolume}%</output>
++      {t('uiVolume')} <output>{values.uiVolume}%</output>
+       <input data-setting="uiVolume" autoFocus={focus === 'uiVolume'} type="range" min="0" max="100" value={values.uiVolume} onChange={event => update({ uiVolume: event.target.valueAsNumber })} />
+     </label>
+   </div>;
+diff --git a/apps/game/src/interface/translate.ts b/apps/game/src/interface/translate.ts
+new file mode 100644
+index 0000000..bd8989e
+--- /dev/null
++++ b/apps/game/src/interface/translate.ts
+@@ -0,0 +1,8 @@
++import { en, type MessageKey, type Messages } from './en.js';
++
++export function translator(messages: Partial<Messages>) {
++  return (key: MessageKey, values: Record<string, string | number> = {}) =>
++    (messages[key] ?? en[key]).replace(/\{(\w+)\}/g, (token, name) => String(values[name] ?? token));
++}
++
++export type Translate = ReturnType<typeof translator>;
+diff --git a/apps/game/src/landing/CapabilityGate.tsx b/apps/game/src/landing/CapabilityGate.tsx
+index b8a0eb7..97ae6ef 100644
+--- a/apps/game/src/landing/CapabilityGate.tsx
++++ b/apps/game/src/landing/CapabilityGate.tsx
+@@ -17,7 +17,8 @@ import { ONLINE_URL, loadAccount } from '../online/onlineClient.js';
+ import { AccountPanel } from '../online/AccountPanel.js';
+ import { FeedbackModal } from './feedbackExport.js';
+ import { Button } from '@na/ui/components/Button.js';
+-import { InterfacePreferences } from '../interface/settings.js';
++import type { Translate } from '../interface/translate.js';
++import { InterfacePreferences, useMessages } from '../interface/settings.js';
+ import './landing.css';
+ 
+ const TitleBit = React.lazy(() => import('./TitleBit.js'));
+@@ -58,12 +59,13 @@ export const CapabilityGate: React.FC<CapabilityGateProps> = ({
+   onPreview,
+   onSaveReplaced
+ }) => {
++  const { t, language } = useMessages();
+   const [audit, setAudit] = useState<CapabilityAudit | null>(null);
+   const [storage, setStorage] = useState<StorageEstimateInfo | null>(null);
+   const [isFeedbackOpen, setIsFeedbackOpen] = useState(false);
+   const [resetConfirmText, setResetConfirmText] = useState('');
+   const [showResetModal, setShowResetModal] = useState(false);
+-  const [status, setStatus] = useState<string | null>(null);
++  const [status, setStatus] = useState<((translate: Translate) => string) | null>(null);
+   const saveInput = useRef<HTMLInputElement>(null);
+ 
+   useEffect(() => {
+@@ -177,16 +179,16 @@ export const CapabilityGate: React.FC<CapabilityGateProps> = ({
+   const handleRequestPersistence = async () => {
+     const granted = await requestStoragePersistence();
+     await loadStorageInfo();
+-    setStatus(granted ? 'Protected. The browser will not clear your save on its own.' : 'The browser declined. Download a save file now and then to be safe.');
++    setStatus(() => (t: Translate) => granted ? t('protected') : t('denied'));
+   };
+ 
+   const handleExport = async () => {
+-    setStatus('Preparing your save file…');
++    setStatus(() => (t: Translate) => t('preparing'));
+     try {
+       const missing = await exportSaveFile();
+-      setStatus(missing.length === 0 ? 'Save file downloaded.' : `Save file downloaded, but it is missing ${missing.join(', ')}, which could not be read.`);
++      setStatus(() => (t: Translate) => missing.length === 0 ? t('downloaded') : t('partial', { items: missing.join(', ') }));
+     } catch (err) {
+-      setStatus(`The save file could not be created: ${err instanceof Error ? err.message : String(err)}`);
++      setStatus(() => (t: Translate) => t('exportError', { error: err instanceof Error ? err.message : String(err) }));
+     }
+   };
+ 
+@@ -194,9 +196,9 @@ export const CapabilityGate: React.FC<CapabilityGateProps> = ({
+     const file = e.target.files?.[0];
+     e.target.value = '';
+     if (!file) return;
+-    setStatus('Loading your save…');
++    setStatus(() => (t: Translate) => t('loading'));
+     const res = await importSaveFile(file);
+-    setStatus(res.success ? 'Save loaded. Press the button above to continue.' : `This save could not be loaded: ${res.error}`);
++    setStatus(() => (t: Translate) => res.success ? t('loaded') : t('importError', { error: String(res.error) }));
+     if (res.success) {
+       onSaveReplaced?.();
+       await loadStorageInfo();
+@@ -209,82 +211,81 @@ export const CapabilityGate: React.FC<CapabilityGateProps> = ({
+     setShowResetModal(false);
+     setResetConfirmText('');
+     await loadStorageInfo();
+-    setStatus('Everything was deleted.');
++    setStatus(() => (t: Translate) => t('deleted'));
+   };
+ 
+   const hasSave = typeof localStorage !== 'undefined' && localStorage.getItem('na_tutorial_progress') !== null;
+ 
+   return (
+-    <div className="na-title" data-live={live}>
++    <div lang={language} className="na-title" data-live={live}>
+       <div className="na-title-tokens" aria-hidden="true">{DRIFTING.map((word, i) => <span key={word} style={{ '--i': i } as React.CSSProperties}>{word}</span>)}</div>
+       <div className="na-title-shade">
+         <main>
+           <h1>Neuro<span>Arena</span></h1>
+           {duel && (
+-            <section className="challenge" aria-label="Challenge">
+-              <h2>{duel.name} challenges you</h2>
+-              <p>Guess the hidden word in eight lines from plays. {duel.name} got {scoreOf(duel.hits)} of {DUEL_ROUNDS}. It takes about two minutes.</p>
+-              <Button className="enter" variant="primary" size="lg" onClick={onAcceptDuel} autoFocus>Accept the challenge</Button>
++            <section className="challenge" aria-label={t('challenge')}>
++              <h2>{t('challengesYou', { name: duel.name })}</h2>
++              <p>{t('challengeInfo', { name: duel.name, score: scoreOf(duel.hits), rounds: DUEL_ROUNDS })}</p>
++              <Button className="enter" variant="primary" size="lg" onClick={onAcceptDuel} autoFocus>{t('accept')}</Button>
+             </section>
+           )}
+-          <p className="lead">Explore a world made of words. Collect pages, train your own language model, then hear what it learned.</p>
++          <p className="lead">{t('lead')}</p>
+           <div className="na-title-actions">
+             <Button className="enter" variant={duel ? 'secondary' : 'primary'} size="lg" onClick={() => onLaunchGame()} autoFocus={!duel}>
+-              {hasSave ? 'Continue' : 'Enter the world'}
++              {hasSave ? t('continueGame') : t('enter')}
+             </Button>
+-            <Button size="lg" onClick={() => onLaunchGame(true)}>Lab</Button>
++            <Button size="lg" onClick={() => onLaunchGame(true)}>{t('lab')}</Button>
+           </div>
+           {audit && !audit.webgpu && (
+             <p className="under" data-testid="compatibility-mode-notice">
+-              This browser has no WebGPU, so training will use the processor with a smaller model. Everything else works the same.
+-              For the full version, open the game in a recent Chrome or Edge.
++              {t('compatibility')}
+             </p>
+           )}
+-          <p className="under">{ONLINE_URL ? 'Free, no account needed. Your pages and models stay in this browser unless you choose to save online.' : 'Free, no account. Your pages and models stay in this browser and are never uploaded.'}</p>
++          <p className="under">{ONLINE_URL ? t('onlinePrivacy') : t('privacy')}</p>
+ 
+           <div className="more">
+             <details name="na-more">
+-              <summary>Settings</summary>
++              <summary>{t('settings')}</summary>
+               <div><InterfacePreferences /></div>
+             </details>
+             <details name="na-more">
+-              <summary>Your save</summary>
++              <summary>{t('save')}</summary>
+               <div>
+                 <div className="row">
+-                  <button className="na-button na-button--secondary na-button--sm" onClick={() => void handleExport()}>Download save file</button>
+-                  <Button size="sm" onClick={() => saveInput.current?.click()}>Load save file</Button>
++                  <button className="na-button na-button--secondary na-button--sm" onClick={() => void handleExport()}>{t('download')}</button>
++                  <Button size="sm" onClick={() => saveInput.current?.click()}>{t('load')}</Button>
+                   <input ref={saveInput} type="file" accept=".json" onChange={handleImportFile} hidden />
+                   {storage && !storage.isPersistent && (
+-                    <button className="na-button na-button--secondary na-button--sm" onClick={() => void handleRequestPersistence()}>Protect from browser clean-up</button>
++                    <button className="na-button na-button--secondary na-button--sm" onClick={() => void handleRequestPersistence()}>{t('protect')}</button>
+                   )}
+-                  <button className="na-button na-button--danger na-button--sm" onClick={() => setShowResetModal(true)}>Delete everything</button>
++                  <button className="na-button na-button--danger na-button--sm" onClick={() => setShowResetModal(true)}>{t('deleteAll')}</button>
+                 </div>
+-                <span role="status">{status ?? (storage ? `Using ${storage.formattedUsed}. The file contains your pages, models and progress.` : 'The file contains your pages, models and progress.')}</span>
++                <span role="status">{status?.(t) ?? (storage ? t('usingSpace', { space: storage.formattedUsed }) + ' ' + t('contents') : t('contents'))}</span>
+               </div>
+             </details>
+             <details name="na-more">
+-              <summary>Credits</summary>
+-              <div><p>NeuroArena is open source. Character models by Quaternius. Works by Shakespeare and Jane Austen appear in the world.</p></div>
++              <summary>{t('credits')}</summary>
++              <div><p>{t('creditsInfo')}</p></div>
+             </details>
+             {ONLINE_URL && (
+               <details name="na-more">
+-                <summary>Online save and rankings</summary>
++                <summary>{t('online')}</summary>
+                 <div><AccountPanel onLoaded={() => { onSaveReplaced?.(); void loadStorageInfo(); }} /></div>
+               </details>
+             )}
+             <details name="na-more">
+-              <summary>Technical details</summary>
++              <summary>{t('details')}</summary>
+               <div>
+                 {audit && (
+                   <ul>
+-                    <li>Graphics and training: {audit.webgpu ? `WebGPU on ${audit.details.adapterVendor} hardware` : 'WebGL 2 and WebAssembly'}</li>
+-                    <li>Multi-threaded CPU training: {audit.crossOriginIsolated ? 'available' : 'not available (the server does not send COOP and COEP headers)'}</li>
+-                    <li>Saving: {audit.indexedDB ? 'available' : 'not available in this window'}{audit.opfs ? '' : ', without training checkpoints'}</li>
++                    <li>{t('graphics')} {audit.webgpu ? t('hardware', { vendor: audit.details.adapterVendor ?? 'N/A' }) : t('webgl')}</li>
++                    <li>{t('threads')} {audit.crossOriginIsolated ? t('available') : t('noThreads')}</li>
++                    <li>{t('saving')} {audit.indexedDB ? t('available') : t('noSave')}{audit.opfs ? '' : t('noCheckpoints')}</li>
+                   </ul>
+                 )}
+                 <div className="row">
+-                  {onOpenDiagnostics && <button className="na-button na-button--secondary na-button--sm" onClick={onOpenDiagnostics}>Full hardware report</button>}
+-                  <button className="na-button na-button--secondary na-button--sm" onClick={() => setIsFeedbackOpen(true)}>Write a playtest report</button>
++                  {onOpenDiagnostics && <button className="na-button na-button--secondary na-button--sm" onClick={onOpenDiagnostics}>{t('report')}</button>}
++                  <button className="na-button na-button--secondary na-button--sm" onClick={() => setIsFeedbackOpen(true)}>{t('feedback')}</button>
+                 </div>
+               </div>
+             </details>
+@@ -297,17 +298,17 @@ export const CapabilityGate: React.FC<CapabilityGateProps> = ({
+       <FeedbackModal isOpen={isFeedbackOpen} onClose={() => setIsFeedbackOpen(false)} />
+ 
+       {showResetModal && (
+-        <div className="na-dialog-back" role="dialog" aria-label="Delete everything">
++        <div className="na-dialog-back" role="dialog" aria-label={t('deleteAll')}>
+           <form onSubmit={(e) => { e.preventDefault(); void handleConfirmReset(); }}>
+-            <h2>Delete everything?</h2>
+-            <p>This removes your pages, your trained models and your progress from this browser. It cannot be undone.{loadAccount() && ' You will also be signed out: without your recovery code you cannot reach your online save again.'}</p>
++            <h2>{t('confirm')}</h2>
++            <p>{t('warning')}{loadAccount() && ' ' + t('signOut')}</p>
+             <label>
+-              Type RESET to confirm
++              {t('reset')}
+               <input value={resetConfirmText} onChange={(e) => setResetConfirmText(e.target.value)} autoFocus />
+             </label>
+             <div className="row end">
+-              <button type="button" className="na-button na-button--secondary na-button--sm" onClick={() => { setShowResetModal(false); setResetConfirmText(''); }}>Keep my save</button>
+-              <button type="submit" className="na-button na-button--danger na-button--sm" disabled={resetConfirmText.trim().toUpperCase() !== 'RESET'}>Delete everything</button>
++              <button type="button" className="na-button na-button--secondary na-button--sm" onClick={() => { setShowResetModal(false); setResetConfirmText(''); }}>{t('keep')}</button>
++              <button type="submit" className="na-button na-button--danger na-button--sm" disabled={resetConfirmText.trim().toUpperCase() !== 'RESET'}>{t('deleteAll')}</button>
+             </div>
+           </form>
+         </div>
+diff --git a/packages/ui/src/tutorial/LumenSubtitles.tsx b/packages/ui/src/tutorial/LumenSubtitles.tsx
+index ba78ffb..eeecd34 100644
+--- a/packages/ui/src/tutorial/LumenSubtitles.tsx
++++ b/packages/ui/src/tutorial/LumenSubtitles.tsx
+@@ -91,42 +91,42 @@ export const LumenSubtitles: React.FC<LumenSubtitlesProps> = ({ director, onOpen
+   );
+ };
+ 
+-export const WorldPreferences: React.FC<LumenSubtitlesProps> = ({ director, onExportTelemetry, performanceSettings: perf, looks, artStyles }) => (
++export const WorldPreferences: React.FC<LumenSubtitlesProps & { translate?: (text: string) => string }> = ({ director, onExportTelemetry, performanceSettings: perf, looks, artStyles, translate: t = text => text }) => (
+   <div className="na-world-preferences">{perf && (
+             <>
+-              <Chips id="quality" label="Quality" value={perf.overrideMode} options={QUALITY} onPick={perf.onChangeOverride} />
+-              {perf.onChangeTrainerOverride && <Chips id="trainer" label="Train on" value={perf.trainerOverride ?? 'auto'} options={TRAINER} onPick={perf.onChangeTrainerOverride} />}
++              <Chips id="quality" label={t('Quality')} value={perf.overrideMode} options={QUALITY.map(([id, text]) => [id, t(text)] as const)} onPick={perf.onChangeOverride} />
++              {perf.onChangeTrainerOverride && <Chips id="trainer" label={t('Train on')} value={perf.trainerOverride ?? 'auto'} options={TRAINER.map(([id, text]) => [id, t(text)] as const)} onPick={perf.onChangeTrainerOverride} />}
+               {(perf.trainingBackend !== 'webgpu' || perf.trainerOverride === 'cpu') && (
+                 <p data-testid="settings-compatibility-mode-banner">
+-                  Training on the CPU uses a smaller model and takes about {Math.max(1, Math.round((perf.estimatedRunSec ?? 60) / 60))} min per run.
++                  {t('Training on the CPU uses a smaller model and takes about {minutes} min per run.').replace('{minutes}', String(Math.max(1, Math.round((perf.estimatedRunSec ?? 60) / 60))))}
+                 </p>
+               )}
+             </>
+           )}
+           {artStyles && (
+             <fieldset data-setting="art">
+-              <legend>Art style</legend>
+-              {artStyles.options.map((o) => <button key={o.id} className="na-chip" aria-pressed={artStyles.value === o.id} title={o.hint} onClick={() => artStyles.onPick(o.id)}>{o.label}</button>)}
++              <legend>{t('Art style')}</legend>
++              {artStyles.options.map((o) => <button key={o.id} className="na-chip" aria-pressed={artStyles.value === o.id} title={t(o.hint)} onClick={() => artStyles.onPick(o.id)}>{t(o.label)}</button>)}
+             </fieldset>
+           )}
+           {looks && (
+             <fieldset data-setting="suit">
+-              <legend>Suit</legend>
++              <legend>{t('Suit')}</legend>
+               {looks.options.map((o) => (
+-                <button key={o.id} className="na-chip" aria-pressed={looks.value === o.id} disabled={!o.unlocked} title={o.hint} onClick={() => looks.onPick(o.id)}>
+-                  {o.label}{o.unlocked ? '' : ' (locked)'}
++                <button key={o.id} className="na-chip" aria-pressed={looks.value === o.id} disabled={!o.unlocked} title={t(o.hint)} onClick={() => looks.onPick(o.id)}>
++                  {t(o.label)}{o.unlocked ? '' : ` (${t('Locked')})`}
+                 </button>
+               ))}
+             </fieldset>
+           )}
+           {perf && (
+             <label>
+-              <input data-setting="diagnostics" type="checkbox" checked={perf.showFpsCounter} onChange={(e) => perf.onToggleFpsCounter(e.target.checked)} /> Show frame rate and engine diagnostics
++              <input data-setting="diagnostics" type="checkbox" checked={perf.showFpsCounter} onChange={(e) => perf.onToggleFpsCounter(e.target.checked)} /> {t('Show frame rate and engine diagnostics')}
+             </label>
+           )}
+           <div>
+-            <Button size="sm" onClick={() => director.replayTutorial()}>Restart the guide</Button>{' '}
+-            {onExportTelemetry && <Button size="sm" onClick={onExportTelemetry}>Export session log</Button>}
++            <Button size="sm" onClick={() => director.replayTutorial()}>{t('Restart the guide')}</Button>{' '}
++            {onExportTelemetry && <Button size="sm" onClick={onExportTelemetry}>{t('Export session log')}</Button>}
+           </div>
+ 
+   </div>
+diff --git a/tests/language.test.ts b/tests/language.test.ts
+new file mode 100644
+index 0000000..85f182d
+--- /dev/null
++++ b/tests/language.test.ts
+@@ -0,0 +1,22 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { en } from '../apps/game/src/interface/en.js';
++import hi from '../apps/game/src/interface/hi.js';
++import { translator } from '../apps/game/src/interface/translate.js';
++
++test('Hindi covers every English message and preserves its placeholders', () => {
++  assert.deepEqual(Object.keys(hi).sort(), Object.keys(en).sort());
++  const fields = (text: string) => (text.match(/\{\w+\}/g) ?? []).sort();
++  for (const key of Object.keys(en) as (keyof typeof en)[]) {
++    assert.ok(hi[key].trim(), key);
++    assert.deepEqual(fields(hi[key]), fields(en[key]), key);
++  }
++});
++
++test('missing translations fall back to English and substitutions stay literal', () => {
++  const t = translator({ settings: hi.settings });
++  assert.equal(t('settings'), 'सेटिंग्स');
++  assert.equal(t('enter'), en.enter);
++  assert.equal(t('challengesYou', { name: '$& {name}' }), '$& {name} challenges you');
++  assert.equal(translator(hi)('usingSpace', { space: '5 MB' }), '5 MB जगह इस्तेमाल हुई है।');
++});
