@@ -1,0 +1,21 @@
+{
+  "files": [
+    "apps/game/dist/index.html",
+    "apps/game/dist/assets/index-Csuc3aeK.js",
+    "apps/game/dist/assets/index-DWzTiySj.css",
+    "apps/game/dist/assets/chakra-petch-latin-600-normal-FOpKtwgg.woff2",
+    "apps/game/dist/assets/ibm-plex-sans-latin-400-normal-CDDApCn2.woff2",
+    "apps/game/dist/assets/ibm-plex-sans-latin-600-normal-CuJfVYMP.woff2",
+    "apps/game/dist/assets/TitleBit-BTj644-s.js",
+    "apps/game/dist/assets/mascotStore-BD16I7Nw.js",
+    "apps/game/dist/assets/validation-y5aP-mIE.js",
+    "apps/game/dist/assets/trainingBudget-BF9l0aao.js",
+    "apps/game/dist/assets/tokenColor-ChXHmfYy.js",
+    "apps/game/dist/hero.jpg",
+    "apps/game/dist/icon.svg"
+  ],
+  "totals": [
+    338897,
+    314553
+  ]
+}
